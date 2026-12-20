@@ -1,6 +1,6 @@
 # Downstream segmentation (Tables V and VI)
 
-These are paired experiments with and without frozen D4-GIG-AUG-LH features. Run the commands from the repository root with a new output directory for each run. Replace uppercase paths with legally obtained inputs. Download the [eight author-trained classifier weights](https://github.com/YuFan-Cai/D4-GIG/releases/tag/reproduction-v1) separately. The [paper reproduction terms](../../README.md#reproduction-only--仅限论文复现) also apply to these files. Third-party implementations, raw scenes, label images, training states and result tables are not bundled.
+These are paired experiments with and without frozen D4-GIG-AUG-LH features. Run the commands from the repository root with a new output directory for each run. Replace uppercase paths with legally obtained inputs. Download the [eight author-trained classifier weights](https://github.com/YuFan-Cai/D4-GIG/releases/tag/reproduction-v1) separately. The [paper reproduction terms](../../README.md#reproduction-only) also apply to these files. Third-party implementations, raw scenes, label images, training states and result tables are not bundled.
 
 ## Evaluate the released weights
 
@@ -20,7 +20,7 @@ python -m experiments.segmentation.run urban --data URBAN_RAW --output runs/chec
 python -m experiments.segmentation.run air --data AIR_RAW --output runs/check-air --model danet --weights outputs/classifiers/air-danet-intensity-e001.pth
 ```
 
-All eight state dictionaries were checked against the selected models with strict loading and a forward pass. The aggregate checks below use the original confusion counts. These checks are distinct from a complete repeat of fitting or pixel-level inference on all scenes. Input preparation and random splits can vary across environments.
+All eight classifiers were checked with strict loading and evaluated over their full evaluation splits. The [verification environment](../../docs/environment.md) describes the separate SegFormer check. The [archive check](#recompute-scores-independently) uses the original confusion counts. Neither procedure retrains the models.
 
 ## Refit and evaluate
 
@@ -45,13 +45,15 @@ Use the [UrbanSARFloods](https://github.com/aliecen/UrbanSARFloods_Dataset) data
 
 The paired three-level group-normalized Attention U-Nets share initial weights. Each stem takes VV and VH. Inputs are post-event dB, post-minus-pre dB and optionally log(1 + predictive KL). Both dates share a training-only normalization per polarization. The KL arm draws all four bands jointly with a crop-key seed and computes the post-to-pre divergence with the four-look E30 backbone and step-8,800 head. Unlabeled head fitting overlaps 232 evaluation windows. The loss is binary cross-entropy plus 0.4 times soft Dice loss. Classify logits strictly above zero as flooded. Select on pooled flood IoU across 100 epochs. Measure recall separately over urban and open flood pixels.
 
-The paper reports the original A100 evaluation of the epoch-47 KL model. The archived counts support that row. A separate frozen replay produced slightly different counts. The model weights do not store the per-crop KL features. A new evaluation regenerates them, and identical seeds do not guarantee identical draws across devices and library versions. Record the software and device alongside scores. Use the original 128-pixel split without extra postprocessing.
+The two classifiers matched all six printed values on the 1,000 evaluation crops. The epoch-47 KL model differed from the original A100 run by one false-positive pixel. Both runs round to 0.69967 flood IoU. The weights do not store the per-crop KL features. A new evaluation regenerates them, and identical seeds do not guarantee identical draws across devices and library versions. Record the software and device alongside scores. Use the original 128-pixel split without extra postprocessing.
 
 ## Table VI · AIR-PolSAR-Seg-2.0
 
 Follow the [AIR-PolSAR-Seg-2.0](https://doi.org/10.57760/sciencedb.radars.00041) preparation and [source terms](../../examples/README.md). The shared manifest builder selects 256 × 256 native single-look tiles with at least 98% valid support. An ordered ID digest checks the exact partition. Beijing provides 750 supervised training tiles. Guangzhou (378) and Shanghai (414) contribute 51,798,040 labeled pixels together. All three cities contributed unlabeled intensity data to D4-GIG.
 
 The intensity arm uses log power in HH, HV, VH, VV order. The augmented arm adds log posterior means, interleaved alpha and log kappa for each polarization, and a constant look-count channel. Here log kappa = (log gamma + log lambda) / 2. The frozen AIR pair uses E30 and step 10,700. Standardize the nonconstant channels on Beijing. Train with unweighted cross-entropy ignoring label 255. Pool pixel confusion matrices before scoring. Average IoU and F1 equally over water, vegetation, bare land, road and building. Mountain has no evaluation truth. Stop after 20 epochs without mIoU improvement or 100 epochs. The historical SegFormer + GIG archive retains a 52-epoch snapshot with full-budget mode enabled and a best epoch of 31. The runner follows the paper's patience rule, which would end that trajectory at 51.
+
+The three intensity-only models matched the six printed metrics. For the three augmented models, the check regenerated posterior features for all evaluation tiles and reused the original Beijing training normalization, identical across the three saved protocols. The public runner estimates normalization again from the training images. All six augmented metrics differed at five decimal places. The largest absolute difference was 0.00080 for DANet macro F1. All three models retained improvements over their intensity-only counterparts. The cause of the differences has not been isolated.
 
 ## Checkpoint identities
 

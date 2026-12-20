@@ -1,0 +1,8 @@
+# Direct dependency constraints for the main verification environment.
+# The tested PyTorch wheel was 2.6.0+cu124. See docs/environment.md.
+torch==2.6.0
+numpy==1.26.4
+scipy==1.15.3
+rasterio==1.4.3
+Pillow==12.3.0
+tqdm==4.70.1

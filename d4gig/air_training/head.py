@@ -17,7 +17,7 @@ from d4gig.aggregation.runtime import add_look, build_inputs, correct_gig, mean_
 from d4gig.physics16 import evaluate_g
 from d4gig.predictor16 import load_predictor
 from d4gig.support16.checkpoint_atomic import atomic_torch_save
-from d4gig.support16.checkpoint_io import load_checkpoint_file
+from d4gig.support16.training_state import add_resume_flag, training_state
 from d4gig.support16.progress import progress_options
 
 from .backbone import atomic_json
@@ -158,6 +158,10 @@ def validate(head, monitor):
 
 
 def run(args):
+    output = args.output.expanduser().resolve()
+    state = training_state(output, 'air_head', args.resume)
+    if state is not None and not (output / 'samples.json').is_file():
+        raise FileNotFoundError('--resume requires the AIR head samples.json from the same training run.')
     torch.set_num_threads(args.threads)
     torch.manual_seed(SEED)
     torch.backends.cudnn.deterministic = True
@@ -170,9 +174,8 @@ def run(args):
     predictor.model.requires_grad_(False)
     multiplier = float(predictor.run_config['air_intensity_multiplier'])
     data = args.data_root.resolve(strict=True)
-    output = args.output.resolve()
-    split = resolve_split(data, output, args.split, args.scene_config)
-    raw = split.read_bytes()
+    split = resolve_split(data, output, args.split, args.scene_config, read_only=args.resume)
+    raw = split if isinstance(split, bytes) else split.read_bytes()
     split_digest = sha256(raw).hexdigest()
     if split_digest != predictor.run_config.get('air_split_sha256'):
         raise ValueError('Pass --split with the original air_split.json used to train this backbone.')
@@ -200,9 +203,9 @@ def run(args):
     samples_path = output / 'samples.json'
     history_path = output / 'history.json'
     history, best, completed = [], None, 0
-    if state_path.is_file():
-        state = load_checkpoint_file(state_path, map_location='cpu')
-        if state['config'] != info or json.loads(samples_path.read_text(encoding='utf-8')) != receipt:
+    if state is not None:
+        if (state['config'] != info or state['step'] > args.steps
+                or json.loads(samples_path.read_text(encoding='utf-8')) != receipt):
             raise ValueError('The AIR head configuration or training crops changed. Use a new output directory.')
         head.load_state_dict(state['head'], strict=True)
         optimizer.load_state_dict(state['optimizer'])
@@ -213,8 +216,6 @@ def run(args):
             print(f'AIR head training complete at step {completed}. Best step {best["step"]}.')
             return
     else:
-        if (output / 'head_best.pth').exists():
-            raise ValueError('Use a new output directory or supply its saved training state.')
         atomic_json(output / 'config.json', info)
         atomic_json(samples_path, receipt)
 
@@ -261,7 +262,8 @@ def run(args):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    add_resume_flag(parser)
     parser.add_argument('--data-root', type=Path, required=True, help='Extracted AIR-PolSAR-Seg-2.0 native data')
     parser.add_argument('--backbone', type=Path, required=True, help='Trained AIR backbone checkpoint')
     parser.add_argument('--output', type=Path, required=True, help='Directory for the trained head and logs')

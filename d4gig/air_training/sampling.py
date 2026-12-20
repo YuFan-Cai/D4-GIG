@@ -168,7 +168,7 @@ class AIRChannelDataset(Dataset):
 class AIRTrainingData:
     def __init__(self, root, manifest_path):
         self.root = Path(root).resolve(strict=True)
-        raw = Path(manifest_path).read_bytes()
+        raw = manifest_path if isinstance(manifest_path, bytes) else Path(manifest_path).read_bytes()
         self.split_sha256 = hashlib.sha256(raw).hexdigest()
         manifest = json.loads(raw)
         _validate_header(manifest)
@@ -211,11 +211,10 @@ class AIRTrainingData:
                       air_adaptation_source_split_sha256=self.adaptation['source_split_sha256'])
 
 
-def resolve_split(data_root, output, split=None, scene_config=None):
+def resolve_split(data_root, output, split=None, scene_config=None, *, read_only=False):
     """Use a supplied manifest or derive the native windows using the published selection."""
     if split is not None:
         return Path(split).resolve(strict=True)
-    output.mkdir(parents=True, exist_ok=True)
     path = output / 'air_split.json'
     if path.is_file():
         return path
@@ -234,6 +233,9 @@ def resolve_split(data_root, output, split=None, scene_config=None):
     source.pop('source_files', None)
     source_bytes = json.dumps(source, sort_keys=True).encode('utf-8')
     manifest = build_adaptation_manifest(source_bytes, 1. / float(center), len(means))
+    if read_only:
+        return json.dumps(manifest, indent=2).replace('\n', os.linesep).encode('utf-8')
+    output.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=output, delete=False) as stream:
         json.dump(manifest, stream, indent=2)
     os.replace(stream.name, path)

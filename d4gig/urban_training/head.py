@@ -18,7 +18,7 @@ from d4gig.aggregation.runtime import (
     add_look, build_inputs, correct_gig,
     heldout_nll, load_base, mean_gig, opt_log_kv,
 )
-from d4gig.support16.checkpoint_io import load_checkpoint_file
+from d4gig.support16.training_state import add_resume_flag, training_state
 
 
 CHECKER_RMS_REFERENCE = .01
@@ -144,6 +144,7 @@ def publish_heads(output, state):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    add_resume_flag(parser)
     parser.add_argument('--data-root', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--checkpoint', type=Path, required=True)
@@ -213,35 +214,29 @@ def validate(head, monitor, weights):
 def main(argv=None):
     args, weights = parse_args(argv)
     budgets = {1000, 5000, 10000, args.steps}
-    args.output.mkdir(parents=True, exist_ok=True)
+    state = training_state(args.output, 'urban_head', args.resume)
     config_path = args.output / 'config.json'
     resume_path = args.output / 'head_resume.pth'
     samples_path = args.output / 'samples.json'
     history_path = args.output / 'history.json'
     loss_path = args.output / 'train_losses.csv'
-    settings = {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()}
+    settings = {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()
+                if key != 'resume'}
     identity = {
         'settings': settings,
         'weights': weights,
         'checkpoint_sha256': sha256(args.checkpoint.read_bytes()).hexdigest(),
         'protocol': 'urban-lin10-real-head-v1',
     }
-    if config_path.exists():
-        previous = json.loads(config_path.read_text(encoding='utf-8'))
-        if previous.get('resume_identity') != identity:
-            raise ValueError('Head run settings differ from the saved run. Use the original settings or a new output.')
-    elif any((args.output / name).exists() for name in ('head_resume.pth', 'head_best.pth', 'head_last.pth')):
-        raise FileExistsError('A head checkpoint exists without its run configuration.')
-    state = load_checkpoint_file(resume_path, map_location='cpu') if resume_path.exists() else None
     if state is not None:
-        if state['identity'] != identity or not 0 <= state['step'] <= args.steps:
+        if not config_path.is_file():
+            raise FileNotFoundError('--resume requires the original UrbanSAR head config.json.')
+        previous = json.loads(config_path.read_text(encoding='utf-8'))
+        if (previous.get('resume_identity') != identity or state['identity'] != identity
+                or state['step'] > args.steps or state['last'].get('base_sha256') != identity['checkpoint_sha256']
+                or state['best'].get('base_sha256') != identity['checkpoint_sha256']
+                or set(state['milestones']) != {b for b in budgets if b <= state['step']}):
             raise ValueError('The saved head training state does not match the requested run.')
-        if state['step'] == args.steps:
-            publish_heads(args.output, state)
-            write_loss_log(loss_path, state['losses_log'])
-            write_json(history_path, state['history'])
-            print(f'E{args.epoch} head already completed {args.steps} steps.', flush=True)
-            return
     os.environ.setdefault('PCNET_NVRTC_CACHE_DIR', str(args.output / 'cuda_cache'))
     torch.set_num_threads(2)
     torch.manual_seed(args.seed)
@@ -257,6 +252,16 @@ def main(argv=None):
     manifest_hash = sha256(json.dumps(receipt, sort_keys=True).encode('utf-8')).hexdigest()
     if state is not None and state['manifest_hash'] != manifest_hash:
         raise ValueError('The sampled training or validation data changed since the saved head step.')
+    if state is not None:
+        head.load_state_dict(state['last']['head_state_dict'])
+        optimizer.load_state_dict(state['optimizer'])
+        publish_heads(args.output, state)
+        if state['step'] == args.steps:
+            write_loss_log(loss_path, state['losses_log'])
+            write_json(history_path, state['history'])
+            print(f'E{args.epoch} head already completed {args.steps} steps.', flush=True)
+            return
+    args.output.mkdir(parents=True, exist_ok=True)
     write_json(config_path, dict(
         **settings, train_draws=[DRAWS], teacher_draws=DRAWS, base_sha256=predictor.base_sha256,
         checkpoint_epoch=predictor.training_budget_epoch, selected_backbone_epoch=predictor.epoch,
@@ -285,10 +290,6 @@ def main(argv=None):
     losses_log, history = ([], []) if state is None else (state['losses_log'], state['history'])
     best = None if state is None else state['best']
     milestones = {} if state is None else state['milestones']
-    if state is not None:
-        head.load_state_dict(state['last']['head_state_dict'])
-        optimizer.load_state_dict(state['optimizer'])
-        publish_heads(args.output, state)
 
     def checkpoint(step):
         nonlocal best

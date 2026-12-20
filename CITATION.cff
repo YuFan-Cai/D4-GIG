@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+message: "Please cite the preprint and identify the code revision you evaluated."
+type: software
+title: D4-GIG
+authors:
+  - family-names: Cai
+    given-names: YuFan
+    orcid: "https://orcid.org/0000-0001-8207-6030"
+repository-code: "https://github.com/YuFan-Cai/D4-GIG"
+preferred-citation:
+  type: unpublished
+  title: "Gamma-Split Learning of the General 𝒢 Model for SAR Intensity Fields"
+  authors:
+    - family-names: Cai
+      given-names: YuFan
+    - family-names: Wang
+      given-names: JingYuan
+    - family-names: Huang
+      given-names: YuCheng
+    - family-names: Farda
+      given-names: Nur Mohammad
+    - family-names: Sri Sumantyo
+      given-names: Josaphat Tetuko
+    - family-names: Danoedoro
+      given-names: Projo
+  year: 2026
+  notes: "Author preprint with supplementary material"
+  url: "https://yufan-cai.github.io/papers/D4-GIG.pdf"

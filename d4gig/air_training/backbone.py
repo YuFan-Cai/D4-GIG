@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import os
+from pickle import UnpicklingError
 import random
 import tempfile
 import time
@@ -16,7 +17,8 @@ from torch.utils.data import DataLoader, RandomSampler
 from tqdm import tqdm
 
 from d4gig.support16.checkpoint_atomic import atomic_torch_save, replace_completed
-from d4gig.support16.checkpoint_io import load_checkpoint_file
+from d4gig.support16.checkpoint_io import load_weights
+from d4gig.support16.training_state import add_resume_flag, training_state
 from d4gig.support16.gaussian_prior import gaussian_prior
 from d4gig.support16.progress import progress_options
 from d4gig.models16 import D4_CONVOLUTION, EDGE_GATE, GReadout, SCALE_POLICY
@@ -250,8 +252,8 @@ def repair_prediction(path,expected):
     actual = None
     if path.is_file():
         try:
-            actual = load_checkpoint_file(path,map_location='cpu')
-        except (ValueError,OSError,RuntimeError,EOFError):
+            actual = load_weights(path)
+        except (ValueError,OSError,RuntimeError,EOFError,UnpicklingError):
             pass
     same = (isinstance(actual,dict) and actual.get('format') == FORMAT
         and actual.get('phase') == 'g'
@@ -266,7 +268,8 @@ def repair_prediction(path,expected):
 
 
 def parser():
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    add_resume_flag(p)
     p.add_argument('--output', '--output-root', dest='output_root', type=Path, required=True)
     p.add_argument('--data-root',type=Path,required=True)
     p.add_argument('--split', type=Path, help='Optional precomputed AIR all-scene window manifest')
@@ -317,8 +320,9 @@ def main(argv=None):
     args = parser().parse_args(argv)
     validate_args(args)
     experiment = EXPERIMENT
-    method_name = METHOD_NAME
     output = args.output_root.expanduser().resolve()
+    saved = None if args.check_config else training_state(output, 'backbone', args.resume, experiment=experiment)
+    method_name = METHOD_NAME
     torch.set_num_threads(args.threads)
     seed_everything(args.seed)
     torch.backends.cuda.matmul.allow_tf32 = False
@@ -326,7 +330,8 @@ def main(argv=None):
     model = GReadout(features=args.features, convolution=D4_CONVOLUTION,
                      scale_policy=SCALE_POLICY, edge_gate=EDGE_GATE,
                      edge_gate_source_looks=.5)
-    split = resolve_split(args.data_root, output, args.split, args.scene_config)
+    split = resolve_split(args.data_root, output, args.split, args.scene_config,
+                          read_only=args.check_config or args.resume)
     air = AIRTrainingData(args.data_root, split)
     initialization = dict(initialization='random')
     config = dict(experiment=experiment,method_name=method_name,revision='air33-d4gig-l1-optical-procedural-v1',
@@ -372,9 +377,7 @@ def main(argv=None):
     weights = output/'Weight'
     last_path = weights/'PCNet-last.pth'
     completed,best,best_epoch,best_payload = 0,math.inf,0,None
-    saved = None
-    if last_path.is_file():
-        saved = load_checkpoint_file(last_path,map_location='cpu')
+    if saved is not None:
         if saved.get('format') != FORMAT or saved.get('experiment') != experiment or saved.get('phase') != 'g':
             raise ValueError('Checkpoint does not belong to the selected B2-D4 configuration')
         if statistical_identity(saved['run_config']) != statistical_identity(config):
@@ -384,10 +387,6 @@ def main(argv=None):
         best_payload = saved['best_prediction_payload']
         if not 0 <= completed <= args.epochs:
             raise ValueError('Invalid completed epoch')
-        repair_history(output,saved)
-        repair_prediction(weights/'PCNet-best.pth',best_payload)
-    elif output.exists() and ((output/'history.jsonl').exists() or list(output.rglob('*.pth'))):
-        raise ValueError('Existing output has no resumable last; use a new --output-root')
     model = model.to(device)
     ema = AveragedModel(model,avg_fn=lambda average,latest,n:
                         args.ema_decay*average+(1.-args.ema_decay)*latest).to(device)
@@ -402,11 +401,14 @@ def main(argv=None):
         optimizer.load_state_dict(saved['optimizer_state_dict'])
         active_rng = saved['rng_state']
         print('Resume %s: completed%d/%d' % (method_name,completed,args.epochs),flush=True)
-        del saved
     backend = prepare_backend(device)
     # Backend imports/compilation must not perturb data, augmentation or split
     # streams, including when a fresh process resumes a saved epoch.
     restore_rng_state(active_rng,generators)
+    if saved is not None:
+        repair_history(output,saved)
+        repair_prediction(weights/'PCNet-best.pth',best_payload)
+        del saved
     weights.mkdir(parents=True,exist_ok=True)
     atomic_json(output/'config.json',config)
     atomic_json(output/'sampling.json',dict(quality_filter=quality,validation=plan))

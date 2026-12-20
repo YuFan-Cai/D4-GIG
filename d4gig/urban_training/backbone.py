@@ -21,7 +21,8 @@ from torch.utils.data import RandomSampler, Subset
 from tqdm import tqdm
 
 from d4gig.support16.checkpoint_atomic import atomic_torch_save, replace_completed
-from d4gig.support16.checkpoint_io import load_checkpoint_file
+from d4gig.support16.checkpoint_io import load_weights
+from d4gig.support16.training_state import add_resume_flag, training_state
 from d4gig.support16.gaussian_prior import gaussian_prior
 from d4gig.support16.progress import progress_options
 from d4gig.models16 import D4_CONVOLUTION, EDGE_GATE, GReadout, SCALE_POLICY
@@ -260,7 +261,7 @@ def repair_prediction(path,expected):
     actual = None
     if path.is_file():
         try:
-            actual = load_checkpoint_file(path,map_location='cpu')
+            actual = load_weights(path)
         except (ValueError,OSError,RuntimeError,EOFError,UnpicklingError):
             pass
     same = (isinstance(actual,dict) and actual.get('format') == FORMAT
@@ -279,7 +280,8 @@ def repair_prediction(path,expected):
 
 
 def parser():
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    add_resume_flag(p)
     p.add_argument('--output', '--output-root', dest='output_root', type=Path, required=True)
     p.add_argument('--data-root', type=Path, required=True, help='UrbanSARFloods Raw directory')
     p.add_argument('--quality-cache',type=Path)
@@ -348,11 +350,12 @@ def main(argv=None):
     args = parser().parse_args(argv)
     validate_args(args)
     experiment = EXPERIMENT
+    output = args.output_root.expanduser().resolve()
+    saved = None if args.check_config else training_state(output, 'backbone', args.resume, experiment=experiment)
     from .augmentation import VirtualPool, mixed_epoch_pass
 
     method_name = f'{METHOD_NAME} Virtual+Procedural 6+2 optical linear {args.optical_max:g}'
     virtual_pool = VirtualPool(args.virtual_clean, args.seed, args.optical_max)
-    output = args.output_root.expanduser().resolve()
     cache = (args.quality_cache or output/'quality_index.json').expanduser().resolve()
     torch.set_num_threads(args.threads)
     seed_everything(args.seed)
@@ -399,7 +402,7 @@ def main(argv=None):
     if args.max_regions:
         paths = paths[:args.max_regions]
     paths,channels,quality = build_quality_index(paths,min_valid_fraction=args.min_valid_fraction,
-                                               cache_path=cache,write_cache=True,allow_scan=True)
+                                               cache_path=cache,write_cache=not args.resume and not cache.exists(),allow_scan=True)
     if len(paths) < args.train_regions_per_epoch:
         raise ValueError('Fewer eligible real samples than the requested full batch sampling plan')
     plan = make_validation_plan(paths,channels,seed=args.seed,max_regions=args.valid_regions)
@@ -416,9 +419,7 @@ def main(argv=None):
     last_path = weights/'PCNet-last.pth'
     completed,best,best_epoch,best_payload = 0,math.inf,0,None
     budget_predictions = {}
-    saved = None
-    if last_path.is_file():
-        saved = load_checkpoint_file(last_path,map_location='cpu')
+    if saved is not None:
         if saved.get('format') != FORMAT or saved.get('experiment') != experiment or saved.get('phase') != 'g':
             raise ValueError('Checkpoint does not belong to the selected B2-D4 configuration')
         if statistical_identity(saved['run_config']) != statistical_identity(config):
@@ -428,16 +429,14 @@ def main(argv=None):
         best_payload = saved['best_prediction_payload']
         if not 0 <= completed <= args.epochs:
             raise ValueError('Invalid completed epoch')
-        repair_history(output,saved)
-        repair_prediction(weights/'PCNet-best.pth',best_payload)
         budget_predictions = dict(saved.get('budget_prediction_payloads',{}))
         expected_budgets = {budget for budget in CHECKPOINT_BUDGETS if budget <= completed}
         if set(budget_predictions) != expected_budgets:
             raise ValueError('Last checkpoint is missing the frozen best-through-budget EMA state')
-        for budget,payload in budget_predictions.items():
-            repair_prediction(weights/f'PCNet-best-through-E{budget:03d}.pth',payload)
-    elif output.exists() and ((output/'history.jsonl').exists() or list(output.rglob('*.pth'))):
-        raise ValueError('Existing output has no resumable last; use a new --output-root')
+        for budget, payload in budget_predictions.items():
+            if (not isinstance(payload, dict) or payload.get('training_budget_epoch') != budget
+                    or payload.get('experiment') != experiment or not payload.get('model_state_dict')):
+                raise ValueError('Invalid frozen best-through-budget EMA state')
     model = model.to(device)
     ema = AveragedModel(model,avg_fn=lambda average,latest,n:
                         args.ema_decay*average+(1.-args.ema_decay)*latest).to(device)
@@ -452,11 +451,16 @@ def main(argv=None):
         optimizer.load_state_dict(saved['optimizer_state_dict'])
         active_rng = saved['rng_state']
         print('Resume %s: completed%d/%d' % (method_name,completed,args.epochs),flush=True)
-        del saved
     backend = prepare_backend(device)
     # Backend imports/compilation must not perturb data, augmentation or split
     # streams, including when a fresh process resumes a saved epoch.
     restore_rng_state(active_rng,generators)
+    if saved is not None:
+        repair_history(output,saved)
+        repair_prediction(weights/'PCNet-best.pth',best_payload)
+        for budget,payload in budget_predictions.items():
+            repair_prediction(weights/f'PCNet-best-through-E{budget:03d}.pth',payload)
+        del saved
     weights.mkdir(parents=True,exist_ok=True)
     atomic_json(output/'config.json',config)
     atomic_json(output/'sampling.json',dict(quality_filter=quality,validation=plan_config(plan)))

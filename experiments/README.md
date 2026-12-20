@@ -1,6 +1,6 @@
 # Reproducing the paper
 
-The [limited permission](../README.md#reproduction-only--仅限论文复现) covers noncommercial reproduction and verification of the [paper and supplement](https://yufan-cai.github.io/papers/D4-GIG.pdf). It does not replace dataset licenses. Use the project root as the working directory and keep local inputs and outputs outside version control.
+The [limited permission](../README.md#reproduction-only) covers noncommercial reproduction and verification of the [paper and supplement](https://yufan-cai.github.io/papers/D4-GIG.pdf). It does not replace dataset licenses. Use the project root as the working directory and keep local inputs and outputs outside version control.
 
 ## Model variants
 
@@ -14,7 +14,7 @@ For single-look AIR, use the paired [backbone](../weights/air/backbone.pth) and 
 
 ## Checks before evaluation
 
-Use a supported, patched PyTorch build in the main environment. The verification run used Python 3.10, PyTorch 2.6.0+cu124, NumPy 1.26.4 and an RTX 2080 Super. Verify files against [the repository checksums](../weights/SHA256SUMS) and the eight [classifier checksums](segmentation/SHA256SUMS) before loading. Use trusted sources only. A checksum verifies a file against the manifest and does not authenticate a replacement manifest.
+Check the [tested environment and direct dependency versions](../docs/environment.md). Verify files against [the repository checksums](../weights/SHA256SUMS) and the eight [classifier checksums](segmentation/SHA256SUMS) before loading. Use trusted sources only. A checksum verifies a file against the manifest and does not authenticate a replacement manifest.
 
 ```bash
 python -m experiments.verify_weights
@@ -27,12 +27,17 @@ Different GPU and library versions can produce different Gamma samples from the 
 
 ## Scope of the checks
 
+At the precision printed in the preprint, **53 of 59** metrics recomputed from the released weights matched. The six differences were in Table VI with regenerated posterior features. Tables II–IV used the matching random draws described above. These comparisons used frozen weights.
+
 | Experiment | Reproduction path | What was checked |
 | --- | --- | --- |
 | [Table II](table_ii/README.md) | Synthetic fixtures and all three backbones or head configurations | All four metrics for each of the three D4-GIG rows |
 | [Table III](table_iii/README.md) | Measured fields, two polarizations and the fixed sampling plan | All eight metrics for each of the three D4-GIG rows, including the special single-split seed in Weihui |
 | [Table IV](table_iv/README.md) | Ten measured fields and 344 texture windows | All five metrics for D4-GIG-AUG-LH. RGPI requires external software and MATLAB. |
-| [Tables V and VI](segmentation/README.md) | Original selected classifiers, labels and full raw scenes, or archived confusion counts | Published scores were independently re-aggregated from retained counts. All eight classifiers passed weight and forward checks. The intensity-only Attention U-Net in each table was also run on the complete evaluation split. This does not establish full retraining equivalence. |
+| [Table V](segmentation/README.md#table-v--urbansarfloods) | Both Attention U-Net variants on 1,000 evaluation crops | All six metrics matched at the printed precision. |
+| [Table VI](segmentation/README.md#table-vi--air-polsar-seg-20) | All six classifiers on 792 evaluation tiles | All six intensity-only metrics matched. The six metrics with posterior features differed by at most 0.00080 using the displayed scores. |
 | [Fig. 3 and Fig. S5](../examples/README.md) | Two sample scenes and paper display transforms | Observation and restoration panels only |
+
+Separately, recomputing all 15 rows of Tables V and VI from the original confusion counts matched all 37 printed metrics, including the comparators. This check overlaps the inference comparison and requires access to the original archive.
 
 The synthetic and measured commands cover the main D4-GIG variants. The supplementary KS versus JS regularizer experiment used separate learned heads. Its UrbanSARFloods JS coefficient was 1.114353 (rounded), selected at step 10,300. AIR used 0.399841 (rounded), selected at step 10,700. The default KS coefficient is 0.01. These JS heads and third-party baseline weights are outside the release. The two segmentation tasks have separate model-selection protocols. See the [evaluation notes](segmentation/README.md) before interpreting geographic generalization.
