@@ -14,4 +14,16 @@ Jie Zhao, Zhitong Xiong and Xiao Xiang Zhu (2024). [UrbanSARFloods](https://doi.
 
 Zhirui Wang, Liangjin Zhao, Yuelei Wang, Xuan Zeng, Jian Kang, Jian Yang and Xian Sun (2025). *AIR-PolSAR-Seg-2.0*, Science Data Bank. The source data and this crop are distributed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
 
-For display, convert positive values to dB and use the same limits for the input and output, for example the 1st and 99th percentiles of the input.
+## Paper display settings
+
+After the two [quick-start commands](../README.md#quick-start), run the following from the repository root. Use new output folders.
+
+```bash
+python -m experiments.panels 3 outputs/hebei.tif outputs/fig3
+python -m experiments.panels s5 outputs/shanghai.tif outputs/figS5
+```
+
+Each folder receives `observation.png` and `d4gig.png`. These are display panels only, without the other methods, labels or page layout. Compute metrics on linear intensities before display processing. A different random stream can change the restored pixels.
+
+- **Fig. 3** uses seed 16042 and separate 1st–99th percentile stretches in dB. The [renderer](../experiments/panels.py) uses the actual paper limits for the two panels and samples a registered 1053 × 892 display from the 512 × 512 grid by nearest neighbor. The approximate source column and row ranges are 1–432 and 145–510 (zero based).
+- **Fig. S5** uses seed 8013224995552351765. Both panels share the 1st–99th percentiles of valid observed dB values. For display alone, fill missing values with the valid 3 × 3 neighborhood mean in linear power, falling back to the median of valid pixels. Keep all 54 masked values excluded from evaluation.

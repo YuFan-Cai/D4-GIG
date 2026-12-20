@@ -27,7 +27,9 @@ class PublicApiTests(unittest.TestCase):
 
     def test_published_files(self):
         entries = (ROOT / "weights/SHA256SUMS").read_text(encoding="ascii").splitlines()
-        self.assertEqual(len(entries), 4)
+        self.assertEqual(len(entries), 5)
+        self.assertEqual({line.split()[1] for line in entries},
+                         {p.relative_to(ROOT).as_posix() for p in (ROOT / "weights").rglob("*.pth")})
         for line in entries:
             expected, name = line.split()
             self.assertEqual(sha256((ROOT / name).read_bytes()).hexdigest(), expected)

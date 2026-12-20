@@ -1,11 +1,13 @@
 # Train D4-GIG-AUG-LH
 
-Start with the [installation steps](../README.md#quick-start). Run the commands from the repository root on a CUDA device, replacing the two data paths with your own. Choose one of the two datasets below.
+These instructions are for [paper reproduction](../README.md#reproduction-only--仅限论文复现). Start with the [installation steps](../README.md#quick-start). Run the commands from the repository root on a CUDA device, replacing the two data paths with your own. Choose one of the two datasets below.
 
 1. Train the backbone for 30 epochs. Each batch contains six measured SAR crops, one grayscale optical reference, and one synthetic field.
 2. Freeze the selected backbone and train its aggregation head for 12,000 updates. The default loss uses the KS regularizer.
 
 The paper uses [NWPU-RESISC45](https://gcheng-nwpu.github.io/#datasets) for optical augmentation. Set `--virtual-clean` to the image directory. The loader needs at least four usable 256 × 256 crops with at least 98% positive pixels. It accepts JPEG, PNG and TIFF files.
+
+Both augmented backbones used this optical dataset. Its authors specify [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) and request citation of G. Cheng, J. Han and X. Lu, *Remote Sensing Image Scene Classification: Benchmark and State of the Art*, Proceedings of the IEEE 105(10), 1865–1883 (2017). Acquire the optical images from the authors. They are not bundled. The [two SAR sources](../examples/README.md) have different terms. This repository does not grant additional rights to any of these datasets.
 
 ## Four looks · UrbanSARFloods
 
@@ -35,5 +37,7 @@ python train_air_head.py --data-root PATH_TO_AIR_RAW --backbone runs/air_backbon
 ```
 
 ## Checkpoints
+
+The training scripts can automatically load existing state in the specified output directory using unrestricted Python deserialization. Never point them at an untrusted directory. Keep training states private. The released model files use restricted loading and are intended for inference and evaluation.
 
 Use `--check-config` on a backbone command to inspect the training configuration. Use a fresh output directory for each training run. Resume only from your own trusted training state. UrbanSAR writes the selected head to `head_best_through_step12000.pth`. AIR writes it to `head_best.pth`. Keep each head with the exact backbone used to train it.
