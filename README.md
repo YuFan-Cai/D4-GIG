@@ -4,6 +4,8 @@ Estimate a **backscatter distribution at each pixel** from one SAR intensity ima
 
 [Preprint with supplement](https://yufan-cai.github.io/papers/D4-GIG.pdf) · [Training](docs/training.md) · [Example data and licenses](examples/README.md)
 
+This manuscript has been submitted to IEEE Transactions on Geoscience and Remote Sensing (TGRS) for possible publication. The preprint, code, and model weights may be revised during peer review or in subsequent updates.
+
 ## Reproduction only
 
 > [!IMPORTANT]
